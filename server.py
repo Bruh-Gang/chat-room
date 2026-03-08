@@ -9,46 +9,60 @@ server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 server.bind((HOST, PORT))
 server.listen()
 
-clients = []
+# {socket: username}
+clients = {}
 
 # threading is confusing man
 lock = threading.Lock()
 
 
-def broadcast(message, sender=None):
+def broadcast(message, sender_socket=None):
     with lock:
-        for client in clients:
-            if client != sender:
+        for client_sock in clients:
+            if client_sock != sender_socket:
                 try:
-                    client.send(message.encode())
+                    client_sock.send(message.encode())
                 except Exception:
-                    clients.remove(client)
+                    pass
 
 
 def handle_client(client_sock, addr):
     print(f"[*] new connection from {addr}")
-    with lock:
-        clients.append(client_sock)
 
-    broadcast(f"[Server] someone joined from {addr}\n", client_sock)
+    try:
+        client_sock.send("Enter username: ".encode())
+        username = client_sock.recv(1024).decode().strip()
+        if not username:
+            username = f"user_{addr[1]}"
+    except Exception as e:
+        print(f"error getting username: {e}")
+        client_sock.close()
+        return
+
+    # this might break if two people join at the exact same time idk
+    with lock:
+        clients[client_sock] = username
+
+    print(f"[+] {username} has joined")
+    broadcast(f"[Server] {username} has joined the chat\n", client_sock)
+    client_sock.send(f"[Server] welcome {username}!\n".encode())
 
     while True:
         try:
-            message = client_sock.recv(1024).decode()
+            message = client_sock.recv(1024).decode().strip()
             if not message:
                 break
-            print(f"[{addr}]: {message}")
-            broadcast(f"[{addr}]: {message}\n", client_sock)
+            broadcast(f"{username}: {message}\n", client_sock)
         except Exception as e:
-            print(f"error with {addr}: {e}")
+            print(f"error with {username}: {e}")
             break
 
     with lock:
         if client_sock in clients:
-            clients.remove(client_sock)
+            del clients[client_sock]
     client_sock.close()
-    print(f"[-] {addr} disconnected")
-    broadcast(f"[Server] {addr} disconnected\n")
+    print(f"[-] {username} has left")
+    broadcast(f"[Server] {username} has left the chat\n")
 
 
 def main():

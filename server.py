@@ -52,7 +52,35 @@ def handle_client(client_sock, addr):
             message = client_sock.recv(1024).decode().strip()
             if not message:
                 break
-            broadcast(f"{username}: {message}\n", client_sock)
+
+            if message.startswith("/msg "):
+                # /msg username message
+                # fragile parsing but works most of the time
+                parts = message.split(" ", 2)
+                if len(parts) < 3:
+                    client_sock.send("[Server] usage: /msg <username> <message>\n".encode())
+                    continue
+                target_name = parts[1]
+                pm_text = parts[2]
+
+                target_sock = None
+                with lock:
+                    for sock, uname in clients.items():
+                        if uname == target_name:
+                            target_sock = sock
+                            break
+
+                if target_sock is None:
+                    client_sock.send(f"[Server] user '{target_name}' not found\n".encode())
+                else:
+                    try:
+                        target_sock.send(f"[PM from {username}]: {pm_text}\n".encode())
+                        client_sock.send(f"[PM to {target_name}]: {pm_text}\n".encode())
+                    except Exception:
+                        client_sock.send(f"[Server] couldn't send message to {target_name}\n".encode())
+            else:
+                broadcast(f"{username}: {message}\n", client_sock)
+
         except Exception as e:
             print(f"error with {username}: {e}")
             break

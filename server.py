@@ -45,7 +45,7 @@ def handle_client(client_sock, addr):
 
     print(f"[+] {username} has joined")
     broadcast(f"[Server] {username} has joined the chat\n", client_sock)
-    client_sock.send(f"[Server] welcome {username}!\n".encode())
+    client_sock.send(f"[Server] welcome {username}! type /help for commands\n".encode())
 
     while True:
         try:
@@ -78,6 +78,27 @@ def handle_client(client_sock, addr):
                         client_sock.send(f"[PM to {target_name}]: {pm_text}\n".encode())
                     except Exception:
                         client_sock.send(f"[Server] couldn't send message to {target_name}\n".encode())
+
+            elif message == "/list":
+                with lock:
+                    user_list = list(clients.values())
+                names = ", ".join(user_list) if user_list else "nobody"
+                client_sock.send(f"[Server] online: {names}\n".encode())
+
+            elif message == "/quit":
+                client_sock.send("[Server] bye!\n".encode())
+                break
+
+            elif message == "/help":
+                help_text = (
+                    "[Server] commands:\n"
+                    "  /msg <username> <message> - private message\n"
+                    "  /list - see who's online\n"
+                    "  /quit - disconnect\n"
+                    "  /help - show this\n"
+                )
+                client_sock.send(help_text.encode())
+
             else:
                 broadcast(f"{username}: {message}\n", client_sock)
 

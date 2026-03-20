@@ -15,6 +15,13 @@ clients = {}
 # threading is confusing man
 lock = threading.Lock()
 
+# ansi colors for server output
+GREEN = "\033[92m"
+RED = "\033[91m"
+YELLOW = "\033[93m"
+CYAN = "\033[96m"
+RESET = "\033[0m"
+
 
 def broadcast(message, sender_socket=None):
     with lock:
@@ -26,8 +33,17 @@ def broadcast(message, sender_socket=None):
                     pass
 
 
+def broadcast_all(message):
+    with lock:
+        for client_sock in clients:
+            try:
+                client_sock.send(message.encode())
+            except Exception:
+                pass
+
+
 def handle_client(client_sock, addr):
-    print(f"[*] new connection from {addr}")
+    print(f"{CYAN}[*] new connection from {addr}{RESET}")
 
     try:
         client_sock.send("Enter username: ".encode())
@@ -35,7 +51,7 @@ def handle_client(client_sock, addr):
         if not username:
             username = f"user_{addr[1]}"
     except Exception as e:
-        print(f"error getting username: {e}")
+        print(f"{RED}[-] error getting username: {e}{RESET}")
         client_sock.close()
         return
 
@@ -43,7 +59,7 @@ def handle_client(client_sock, addr):
     with lock:
         clients[client_sock] = username
 
-    print(f"[+] {username} has joined")
+    print(f"{GREEN}[+] {username} has joined{RESET}")
     broadcast(f"[Server] {username} has joined the chat\n", client_sock)
     client_sock.send(f"[Server] welcome {username}! type /help for commands\n".encode())
 
@@ -54,8 +70,6 @@ def handle_client(client_sock, addr):
                 break
 
             if message.startswith("/msg "):
-                # /msg username message
-                # fragile parsing but works most of the time
                 parts = message.split(" ", 2)
                 if len(parts) < 3:
                     client_sock.send("[Server] usage: /msg <username> <message>\n".encode())
@@ -103,20 +117,75 @@ def handle_client(client_sock, addr):
                 broadcast(f"{username}: {message}\n", client_sock)
 
         except Exception as e:
-            print(f"error with {username}: {e}")
+            print(f"{RED}[-] error with {username}: {e}{RESET}")
             break
 
     with lock:
         if client_sock in clients:
             del clients[client_sock]
-    client_sock.close()
-    print(f"[-] {username} has left")
+    try:
+        client_sock.close()
+    except Exception:
+        pass
+    print(f"{RED}[-] {username} has left{RESET}")
     broadcast(f"[Server] {username} has left the chat\n")
 
 
+def kick_user(target_name):
+    target_sock = None
+    with lock:
+        for sock, uname in clients.items():
+            if uname == target_name:
+                target_sock = sock
+                break
+
+    if target_sock is None:
+        print(f"{YELLOW}[!] user '{target_name}' not found{RESET}")
+        return
+
+    try:
+        target_sock.send("[Server] you have been kicked\n".encode())
+        target_sock.close()
+    except Exception:
+        pass
+
+    with lock:
+        if target_sock in clients:
+            del clients[target_sock]
+
+    print(f"{YELLOW}[!] kicked {target_name}{RESET}")
+    broadcast(f"[Server] {target_name} was kicked\n")
+
+
+def server_announce(msg):
+    broadcast_all(f"[ANNOUNCEMENT] {msg}\n")
+    print(f"{CYAN}[>] announced: {msg}{RESET}")
+
+
+def admin_console():
+    # server admin commands - only works from this terminal
+    while True:
+        try:
+            cmd = input()
+            if cmd.startswith("kick "):
+                target = cmd[5:].strip()
+                kick_user(target)
+            elif cmd.startswith("announce "):
+                msg = cmd[9:].strip()
+                server_announce(msg)
+            else:
+                print(f"{YELLOW}[!] unknown command. try: kick <user> | announce <msg>{RESET}")
+        except Exception as e:
+            print(f"{RED}[-] admin console error: {e}{RESET}")
+            break
+
+
 def main():
-    print(f"[*] server started on {HOST}:{PORT}")
-    print("[*] waiting for connections...")
+    print(f"{GREEN}[*] server started on {HOST}:{PORT}{RESET}")
+    print(f"{CYAN}[*] waiting for connections...{RESET}")
+
+    admin_thread = threading.Thread(target=admin_console, daemon=True)
+    admin_thread.start()
 
     while True:
         try:
@@ -125,7 +194,7 @@ def main():
             thread.daemon = True
             thread.start()
         except Exception as e:
-            print(f"error: {e}")
+            print(f"{RED}[-] accept error: {e}{RESET}")
             break
 
     server.close()

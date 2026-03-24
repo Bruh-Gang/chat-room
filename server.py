@@ -12,6 +12,7 @@ server.listen()
 # {socket: username}
 clients = {}
 
+# this lock is supposed to prevent race conditions but idk if i'm using it right
 # threading is confusing man
 lock = threading.Lock()
 
@@ -24,27 +25,55 @@ RESET = "\033[0m"
 
 
 def broadcast(message, sender_socket=None):
+    # send message to everyone except sender
     with lock:
+        dead = []
         for client_sock in clients:
             if client_sock != sender_socket:
                 try:
                     client_sock.send(message.encode())
                 except Exception:
-                    pass
+                    dead.append(client_sock)
+        for d in dead:
+            remove_client(d)
 
 
 def broadcast_all(message):
+    # send to literally everyone including sender
     with lock:
+        dead = []
         for client_sock in clients:
             try:
                 client_sock.send(message.encode())
             except Exception:
-                pass
+                dead.append(client_sock)
+        for d in dead:
+            remove_client(d)
+
+
+def remove_client(client_sock):
+    # dont call this with the lock already held or it deadlocks
+    # actually i think i call it inside broadcast sometimes... should fix that
+    if client_sock in clients:
+        username = clients[client_sock]
+        del clients[client_sock]
+        try:
+            client_sock.close()
+        except Exception:
+            pass
+        return username
+    return None
+
+
+def get_username(sock):
+    with lock:
+        return clients.get(sock, None)
 
 
 def handle_client(client_sock, addr):
     print(f"{CYAN}[*] new connection from {addr}{RESET}")
 
+    # get username
     try:
         client_sock.send("Enter username: ".encode())
         username = client_sock.recv(1024).decode().strip()
@@ -70,6 +99,8 @@ def handle_client(client_sock, addr):
                 break
 
             if message.startswith("/msg "):
+                # /msg username message
+                # fragile parsing but works most of the time
                 parts = message.split(" ", 2)
                 if len(parts) < 3:
                     client_sock.send("[Server] usage: /msg <username> <message>\n".encode())
@@ -120,6 +151,7 @@ def handle_client(client_sock, addr):
             print(f"{RED}[-] error with {username}: {e}{RESET}")
             break
 
+    # cleanup
     with lock:
         if client_sock in clients:
             del clients[client_sock]
@@ -127,6 +159,7 @@ def handle_client(client_sock, addr):
         client_sock.close()
     except Exception:
         pass
+
     print(f"{RED}[-] {username} has left{RESET}")
     broadcast(f"[Server] {username} has left the chat\n")
 
@@ -184,6 +217,7 @@ def main():
     print(f"{GREEN}[*] server started on {HOST}:{PORT}{RESET}")
     print(f"{CYAN}[*] waiting for connections...{RESET}")
 
+    # admin console in background thread
     admin_thread = threading.Thread(target=admin_console, daemon=True)
     admin_thread.start()
 
